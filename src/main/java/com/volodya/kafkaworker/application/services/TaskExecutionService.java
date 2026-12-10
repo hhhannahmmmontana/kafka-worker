@@ -1,7 +1,9 @@
 package com.volodya.kafkaworker.application.services;
 
 import com.volodya.kafkaworker.application.entites.TaskRun;
+import com.volodya.kafkaworker.application.metrics.TaskMetrics;
 import com.volodya.kafkaworker.persistence.entities.enums.TaskStatus;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,63 +16,91 @@ import org.springframework.transaction.TransactionException;
 @Slf4j
 public class TaskExecutionService {
 
-    private final TaskClaimService taskClaimService;
     private final TaskUpdateService taskUpdateService;
+    private final TaskMetrics taskMetrics;
 
     @Value("${application.task.update.delay-ms:1000}")
     private long updateDelayMs;
 
-    public void executeNextTask() {
-        taskClaimService.claimNextTask().ifPresent(task -> {
-            log.info("Executing message №{} (eventId: {})", task.id(), task.executionId());
-            var elapsed = 0L;
-            while (elapsed < task.duration()) {
-                var executionTime = Math.min(task.duration() - elapsed, updateDelayMs);
-                try {
-                    Thread.sleep(executionTime);
-                } catch (InterruptedException ex) {
-                    log.info("Execution interrupted", ex);
-                    failExecution(task, elapsedToProgress(task, elapsed), ex.getMessage());
-                    return;
-                }
+    @PostConstruct
+    public void init() {
+        if (updateDelayMs <= 0) {
+            throw new IllegalArgumentException("application.task.update.delay-ms must be more than zero");
+        }
+    }
 
-                elapsed += executionTime;
-                if (elapsed >= task.duration()) {
-                    break;
-                }
+    public void executeNextTask(TaskRun task) {
+        long started = System.nanoTime();
+        try {
+            executeTask(task);
+        } finally {
+            taskMetrics.recordExecutionDuration(System.nanoTime() - started);
+        }
+    }
+
+    private void executeTask(TaskRun task) {
+        log.info("Executing message №{} (eventId: {})", task.id(), task.executionId());
+        var elapsed = 0L;
+        while (elapsed < task.duration()) {
+            var executionTime = Math.min(task.duration() - elapsed, updateDelayMs);
+            try {
+                Thread.sleep(executionTime);
+            } catch (InterruptedException ex) {
+                log.warn("Execution interrupted", ex);
                 try {
-                    if (!taskUpdateService.updateProgress(task, elapsedToProgress(task, elapsed))) {
-                        log.warn(
-                            "Execution with id {} for task {} is not active anymore",
-                            task.executionId(),
-                            task.id()
-                        );
-                        return;
-                    }
-                } catch (DataAccessException | TransactionException ex) {
-                    log.error("Can't save intermediate state of a task", ex);
-                } catch (Exception ex) {
-                    log.error("Error occurred while completing the task {}", task.id(), ex);
-                    failExecution(
-                        task,
-                        elapsed,
-                        "Unknown error occurred while completing the task"
+                    failExecution(task, elapsed, ex.getMessage());
+                } finally {
+                    Thread.currentThread().interrupt();
+                }
+                return;
+            }
+
+            elapsed += executionTime;
+            if (elapsed >= task.duration()) {
+                break;
+            }
+            try {
+                if (!taskUpdateService.updateProgress(task, elapsedToProgress(task, elapsed))) {
+                    log.warn(
+                        "Execution with id {} for task {} is not active anymore",
+                        task.executionId(),
+                        task.id()
                     );
                     return;
                 }
+            } catch (DataAccessException | TransactionException ex) {
+                taskMetrics.recordProgressUpdateError();
+                log.error("Can't save intermediate state of a task", ex);
+            } catch (Exception ex) {
+                log.error("Error occurred while completing the task {}", task.id(), ex);
+                failExecution(
+                    task,
+                    elapsed,
+                    "Unknown error occurred while completing the task"
+                );
+                return;
             }
+        }
 
-            taskUpdateService.finishExecution(
-                task,
-                TaskStatus.COMPLETED,
-                100,
-                "Task completed successfully"
-            );
-        });
+        finishExecution(
+            task,
+            TaskStatus.COMPLETED,
+            100,
+            "Task completed successfully"
+        );
     }
 
     private void failExecution(TaskRun task, long elapsed, String result) {
-        taskUpdateService.finishExecution(task, TaskStatus.FAILED, elapsedToProgress(task, elapsed), result);
+        finishExecution(task, TaskStatus.FAILED, elapsedToProgress(task, elapsed), result);
+    }
+
+    private void finishExecution(TaskRun task, TaskStatus status, int progress, String result) {
+        try {
+            taskUpdateService.finishExecution(task, status, progress, result);
+        } catch (DataAccessException | TransactionException ex) {
+            taskMetrics.recordTaskUpdateError();
+            throw ex;
+        }
     }
 
     private int elapsedToProgress(TaskRun task, long elapsed) {

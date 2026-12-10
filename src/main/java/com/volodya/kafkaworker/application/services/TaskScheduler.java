@@ -1,10 +1,9 @@
 package com.volodya.kafkaworker.application.services;
 
 import jakarta.annotation.PreDestroy;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.context.properties.bind.Name;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -14,18 +13,30 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class TaskScheduler {
 
-    @Name("taskExecutorService")
     private final ExecutorService executorService;
     private final TaskExecutionService taskExecutionService;
+    private final TaskClaimService taskClaimService;
     private final LongAdder workersCounter = new LongAdder();
     private volatile boolean stopping = false;
 
     @Value("${application.worker.runners.maxAmount:4}")
     private int maxWorkersAmount;
+
+    @Value("${application.worker.poll-delay-ms:5000}")
+    private int pollDelayMs;
+
+    public TaskScheduler(
+        @Qualifier("taskExecutorService") ExecutorService executorService,
+        TaskExecutionService taskExecutionService,
+        TaskClaimService taskClaimService
+    ) {
+        this.executorService = executorService;
+        this.taskExecutionService = taskExecutionService;
+        this.taskClaimService = taskClaimService;
+    }
 
     @Scheduled(fixedDelayString = "${application.worker.poll-delay-ms:5000}")
     public void processTask() {
@@ -34,15 +45,19 @@ public class TaskScheduler {
         }
 
         var amount = workersCounter.sum();
-        while (amount < maxWorkersAmount) {
+        while (amount++ < maxWorkersAmount) {
             try {
+                workersCounter.increment();
                 executorService.execute(() -> {
-                    workersCounter.increment();
-                    runWorker();
-                    workersCounter.decrement();
+                    try {
+                        runWorker();
+                    } finally {
+                        workersCounter.decrement();
+                    }
                 });
             } catch (RejectedExecutionException ex) {
                 log.warn("Executor service can't take any more workers");
+                workersCounter.decrement();
                 break;
             }
         }
@@ -51,8 +66,16 @@ public class TaskScheduler {
     private void runWorker() {
         try {
             while (!stopping && !Thread.currentThread().isInterrupted()) {
-                taskExecutionService.executeNextTask();
+                var task = taskClaimService.claimNextTask();
+                if (task.isPresent()) {
+                    taskExecutionService.executeNextTask(task.get());
+                } else {
+                    Thread.sleep(pollDelayMs);
+                }
             }
+        } catch (InterruptedException ex) {
+            log.warn("Worker thread interrupted", ex);
+            Thread.currentThread().interrupt();
         } catch (Exception ex) {
             log.error("Error while executing task", ex);
         }

@@ -26,8 +26,8 @@ public class TaskClaimService {
 
     private final TaskEntityJpaRepository taskRepository;
 
-    @Value("${application.claim-service.lease-buffer-seconds:5}")
-    private int leaseBufferSeconds;
+    @Value("${application.claim-service.lease-buffer-ms:5000}")
+    private int leaseBufferMs;
 
     @Retryable(
         retryFor = {
@@ -35,6 +35,7 @@ public class TaskClaimService {
             OptimisticLockException.class
         },
         maxAttempts = 3,
+        listeners = "taskConflictListener",
         backoff = @Backoff(delay = 100, multiplier = 2, maxDelay = 1000)
     )
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -46,7 +47,7 @@ public class TaskClaimService {
                 taskEntity.setStartedAt(Instant.now());
                 taskEntity.setProgress(0);
                 taskEntity.setAttempts(taskEntity.getAttempts() + 1);
-                taskEntity.setLeaseUntil(Instant.now().plusSeconds(taskEntity.getDuration() + leaseBufferSeconds));
+                taskEntity.setLeaseUntil(Instant.now().plusMillis(taskEntity.getDuration() + leaseBufferMs));
                 taskRepository.saveAndFlush(taskEntity);
 
                 return new TaskRun(

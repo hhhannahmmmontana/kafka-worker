@@ -5,6 +5,7 @@ import com.volodya.kafkaworker.application.exceptions.TaskNotFoundException;
 import com.volodya.kafkaworker.persistence.entities.enums.TaskStatus;
 import com.volodya.kafkaworker.persistence.repositories.TaskEntityJpaRepository;
 import lombok.RequiredArgsConstructor;
+import com.volodya.kafkaworker.application.metrics.TaskMetrics;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class TaskRetryService {
 
     private final TaskEntityJpaRepository taskRepository;
+    private final TaskMetrics taskMetrics;
 
     @Value("${application.recover-tasks.stuck.limit:100}")
     private int recoverStuckLimit;
@@ -45,6 +47,7 @@ public class TaskRetryService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recoverStuckTasks() {
         int affected = taskRepository.recoverStuckTasks(recoverStuckLimit);
+        taskMetrics.recordRecovery(affected, true);
         log.info("Recovered {} stuck tasks", affected);
     }
 
@@ -52,6 +55,7 @@ public class TaskRetryService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recoverFailedTasks() {
         int affected = taskRepository.recoverFailedTasks(recoverFailedLimit);
+        taskMetrics.recordRecovery(affected, false);
         log.info("Recovered {} failed tasks", affected);
     }
 }
