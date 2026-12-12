@@ -25,9 +25,20 @@ public class TaskQueryService {
     }
 
     @Transactional(readOnly = true)
+    public long countExpiredLeases() {
+        return entityManager.createQuery("""
+                select count(t) from TaskEntity t
+                where t.status = :status and (t.leaseUntil is null or t.leaseUntil < :now)
+                """, Long.class)
+            .setParameter("status", TaskStatus.IN_PROGRESS)
+            .setParameter("now", Instant.now())
+            .getSingleResult();
+    }
+
+    @Transactional(readOnly = true)
     public double oldestNewTaskAgeSeconds() {
         Instant oldest = entityManager.createQuery(
-                "select min(t.createdAt) from TaskEntity t where t.status = :status", Instant.class)
+                "select min(t.readyAt) from TaskEntity t where t.status = :status", Instant.class)
             .setParameter("status", TaskStatus.NEW).getSingleResult();
         return oldest == null ? 0 : Math.max(0, Duration.between(oldest, Instant.now()).toMillis() / 1000.0);
     }

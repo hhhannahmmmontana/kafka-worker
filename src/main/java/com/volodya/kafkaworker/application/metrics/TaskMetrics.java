@@ -8,6 +8,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.concurrent.TimeUnit;
+import java.time.Duration;
 
 @Component
 public class TaskMetrics {
@@ -19,8 +20,12 @@ public class TaskMetrics {
     private final Counter stuckTasksRecovered;
     private final Counter failedTasksRecovered;
     private final Timer executionDuration;
+    private final Timer queueWait;
 
     public TaskMetrics(MeterRegistry registry) {
+        queueWait = Timer.builder("task.queue.wait")
+            .description("Time from readiness to claim for each committed execution attempt")
+            .register(registry);
         stuckTasksRecovered = Counter.builder("task.recovered").tag("reason", "stuck").register(registry);
         failedTasksRecovered = Counter.builder("task.recovered").tag("reason", "failed").register(registry);
         executionDuration = Timer.builder("task.execution.duration")
@@ -56,6 +61,12 @@ public class TaskMetrics {
 
     public void recordExecutionDuration(long nanos) {
         executionDuration.record(nanos, TimeUnit.NANOSECONDS);
+    }
+
+    public void recordQueueWait(Duration wait) {
+        // Readiness and claim timestamps may come from different machine clocks.
+        Duration nonNegativeWait = wait.isNegative() ? Duration.ZERO : wait;
+        afterCommit(() -> queueWait.record(nonNegativeWait));
     }
 
     private void afterCommit(Runnable action) {

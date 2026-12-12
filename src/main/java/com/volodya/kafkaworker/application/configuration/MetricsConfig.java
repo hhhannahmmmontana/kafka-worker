@@ -38,11 +38,13 @@ public class MetricsConfig {
     @Bean
     public MeterBinder taskQueueMetrics(TaskQueryService queries) {
         return registry -> {
+            Gauge.builder("task.lease.expired", queries, TaskQueryService::countExpiredLeases)
+                .description("IN_PROGRESS tasks with expired or missing leases").register(registry);
             Gauge.builder("task.queue.new", queries, TaskQueryService::countNewTasks)
                 .description("Current number of NEW tasks").register(registry);
             Gauge.builder("task.queue.oldest.age", queries, TaskQueryService::oldestNewTaskAgeSeconds)
                 .baseUnit("seconds")
-                .description("Age since creation of the oldest NEW task; zero for an empty queue")
+                .description("Longest wait since entering NEW for the current attempt; zero for an empty queue")
                 .register(registry);
         };
     }

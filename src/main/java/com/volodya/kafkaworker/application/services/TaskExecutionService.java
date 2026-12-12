@@ -33,20 +33,26 @@ public class TaskExecutionService {
         long started = System.nanoTime();
         try {
             executeTask(task);
+        } catch (RuntimeException ex) {
+            log.error("Task execution failed: taskId={}, eventId={}, executionId={}",
+                task.id(), task.eventId(), task.executionId(), ex);
+            throw ex;
         } finally {
             taskMetrics.recordExecutionDuration(System.nanoTime() - started);
         }
     }
 
     private void executeTask(TaskRun task) {
-        log.info("Executing message №{} (eventId: {})", task.id(), task.executionId());
+        log.info("Executing task: taskId={}, eventId={}, executionId={}",
+            task.id(), task.eventId(), task.executionId());
         var elapsed = 0L;
         while (elapsed < task.duration()) {
             var executionTime = Math.min(task.duration() - elapsed, updateDelayMs);
             try {
                 Thread.sleep(executionTime);
             } catch (InterruptedException ex) {
-                log.warn("Execution interrupted", ex);
+                log.warn("Execution interrupted: taskId={}, eventId={}, executionId={}",
+                    task.id(), task.eventId(), task.executionId(), ex);
                 try {
                     failExecution(task, elapsed, ex.getMessage());
                 } finally {
@@ -62,17 +68,18 @@ public class TaskExecutionService {
             try {
                 if (!taskUpdateService.updateProgress(task, elapsedToProgress(task, elapsed))) {
                     log.warn(
-                        "Execution with id {} for task {} is not active anymore",
-                        task.executionId(),
-                        task.id()
+                        "Execution no longer active: taskId={}, eventId={}, executionId={}",
+                        task.id(), task.eventId(), task.executionId()
                     );
                     return;
                 }
             } catch (DataAccessException | TransactionException ex) {
                 taskMetrics.recordProgressUpdateError();
-                log.error("Can't save intermediate state of a task", ex);
+                log.error("Cannot save progress: taskId={}, eventId={}, executionId={}",
+                    task.id(), task.eventId(), task.executionId(), ex);
             } catch (Exception ex) {
-                log.error("Error occurred while completing the task {}", task.id(), ex);
+                log.error("Error during task execution: taskId={}, eventId={}, executionId={}",
+                    task.id(), task.eventId(), task.executionId(), ex);
                 failExecution(
                     task,
                     elapsed,
@@ -96,7 +103,13 @@ public class TaskExecutionService {
 
     private void finishExecution(TaskRun task, TaskStatus status, int progress, String result) {
         try {
-            taskUpdateService.finishExecution(task, status, progress, result);
+            if (taskUpdateService.finishExecution(task, status, progress, result)) {
+                log.info("Finished task: taskId={}, eventId={}, executionId={}, status={}",
+                    task.id(), task.eventId(), task.executionId(), status);
+            } else {
+                log.warn("Result not saved; execution no longer active: taskId={}, eventId={}, executionId={}",
+                    task.id(), task.eventId(), task.executionId());
+            }
         } catch (DataAccessException | TransactionException ex) {
             taskMetrics.recordTaskUpdateError();
             throw ex;

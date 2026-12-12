@@ -13,6 +13,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
+
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -36,6 +38,7 @@ public class TaskRetryService {
         }
 
         task.setStatus(TaskStatus.NEW);
+        task.setReadyAt(Instant.now());
         task.setExecutionId(null);
         task.setProgress(0);
         task.setStartedAt(null);

@@ -87,6 +87,7 @@ public interface TaskEntityJpaRepository extends JpaRepository<TaskEntity, Long>
         )
         UPDATE tasks t
         SET status = 'NEW',
+            ready_at = CURRENT_TIMESTAMP,
             execution_id = NULL,
             next_retry_at = NULL,
             started_at = NULL,
@@ -114,6 +115,10 @@ public interface TaskEntityJpaRepository extends JpaRepository<TaskEntity, Long>
         SET status = CASE
                 WHEN t.attempts < t.max_attempts THEN 'NEW'
                 ELSE 'FAILED'
+            END,
+            ready_at = CASE
+                WHEN t.attempts < t.max_attempts THEN CURRENT_TIMESTAMP
+                ELSE t.ready_at
             END,
             execution_id = NULL,
             lease_until = NULL,

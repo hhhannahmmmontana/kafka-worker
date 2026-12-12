@@ -35,10 +35,10 @@ public class TaskRegistrationService {
             if (!existing.getName().equals(normalizedName) || !existing.getDuration().equals(request.duration())) {
                 throw new InvalidTaskMessageException("Other task with the same event id already registered");
             }
-            log.warn("Task with event id {} already registered", request.eventId());
+            log.warn("Task already registered: eventId={}", request.eventId());
         } else {
             taskMetrics.recordNewTask();
-            log.info("Registered task with event id {}", request.eventId());
+            log.info("Registered task: eventId={}", request.eventId());
         }
     }
 }

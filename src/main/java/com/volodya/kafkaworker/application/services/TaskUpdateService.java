@@ -25,7 +25,8 @@ public class TaskUpdateService {
     private long retryLag;
 
     public boolean updateProgress(TaskRun task, int progress) {
-        log.trace("Updating task №{} (eventId: {})", task.id(), task.executionId());
+        log.trace("Updating progress: taskId={}, eventId={}, executionId={}, progress={}",
+            task.id(), task.eventId(), task.executionId(), progress);
         if (progress < 0 || progress > 99) {
             throw new IllegalArgumentException("Intermediate progress must be in [0; 99]");
         }
@@ -57,9 +58,6 @@ public class TaskUpdateService {
             Instant.now(),
             nextRetryAt
         ) == 1;
-        if (response) {
-            log.info("Finished task №{} (eventId: {}), status: {}", task.id(), task.executionId(), status);
-        }
         return response;
     }
 }

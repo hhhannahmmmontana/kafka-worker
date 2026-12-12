@@ -1,6 +1,7 @@
 package com.volodya.kafkaworker.application.services;
 
 import com.volodya.kafkaworker.application.entites.TaskRun;
+import com.volodya.kafkaworker.application.metrics.TaskMetrics;
 import com.volodya.kafkaworker.persistence.entities.enums.TaskStatus;
 import com.volodya.kafkaworker.persistence.repositories.TaskEntityJpaRepository;
 import jakarta.persistence.OptimisticLockException;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -25,6 +27,7 @@ import java.util.UUID;
 public class TaskClaimService {
 
     private final TaskEntityJpaRepository taskRepository;
+    private final TaskMetrics taskMetrics;
 
     @Value("${application.claim-service.lease-buffer-ms:5000}")
     private int leaseBufferMs;
@@ -42,16 +45,19 @@ public class TaskClaimService {
     public Optional<TaskRun> claimNextTask() {
         return taskRepository.findFirstByStatusOrderByCreatedAtAsc(TaskStatus.NEW)
             .map(taskEntity -> {
+                Instant startedAt = Instant.now();
                 taskEntity.setStatus(TaskStatus.IN_PROGRESS);
                 taskEntity.setExecutionId(UUID.randomUUID());
-                taskEntity.setStartedAt(Instant.now());
+                taskEntity.setStartedAt(startedAt);
                 taskEntity.setProgress(0);
                 taskEntity.setAttempts(taskEntity.getAttempts() + 1);
                 taskEntity.setLeaseUntil(Instant.now().plusMillis(taskEntity.getDuration() + leaseBufferMs));
                 taskRepository.saveAndFlush(taskEntity);
+                taskMetrics.recordQueueWait(Duration.between(taskEntity.getReadyAt(), startedAt));
 
                 return new TaskRun(
                     taskEntity.getId(),
+                    taskEntity.getEventId(),
                     taskEntity.getExecutionId(),
                     taskEntity.getName(),
                     taskEntity.getDuration()
